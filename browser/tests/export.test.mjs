@@ -68,7 +68,7 @@ async function fixture(t, site, body, { open = true, expose = true } = {}) {
 }
 
 for (const [name, site, question, answer] of sites) {
-  test(name + ' recognises nested messages without duplicates', async t => {
+  test(site + ' recognises nested messages without duplicates', async t => {
     const host = site.split('/')[0];
     assert.ok(script.includes('@match        https://' + host + '/'));
     const { json } = await fixture(t, site, `
@@ -371,4 +371,93 @@ test('a blocked popup and cancellation are recoverable', async t => {
   await button('停止读取').waitFor({ state: 'hidden' });
   assert.match(await root.locator('.notice').innerText(), /已停止读取.*成功读取 0 \/ 1/);
   assert.ok(await button('读取并加入清单').isEnabled());
+});
+
+test('identical alternating messages without site IDs are distinguished by scroll position', async t => {
+  const { page, click, root, button, json } = await fixture(t, 'www.kimi.com/chat/c123', `
+    <main style="height:400px;overflow:auto;overflow-anchor:none">
+      <div style="position:relative;height:1400px" id="window"></div>
+    </main>`, { open: false });
+  await page.evaluate(() => {
+    const box = document.querySelector('main');
+    const viewport = document.querySelector('#window');
+    const render = () => {
+      const first = Math.floor(box.scrollTop / 100);
+      viewport.replaceChildren();
+      for (let i = first; i < Math.min(first + 6, 14); i++) {
+        const el = document.createElement('div');
+        el.className = i % 2 ? 'segment-assistant' : 'segment-user';
+        el.style.cssText = `position:absolute;top:${i * 100}px;height:100px`;
+        el.textContent = i % 2 ? '回答' : '提问';
+        viewport.append(el);
+      }
+    };
+    box.addEventListener('scroll', render);
+    box.scrollTop = 1000;
+    render();
+  });
+  await click('导出');
+  await click('扫描长对话');
+  await button('取消扫描').waitFor({ state: 'detached', timeout: 15000 });
+  assert.match(await root.locator('.notice').innerText(), /扫描到 14 条/);
+  const [chat] = await json();
+  assert.equal(chat.messages.length, 14);
+});
+
+test('lazy loading prepends messages without restoring deselected text or dropping custom titles', async t => {
+  const { page, click, root, button, json } = await fixture(t, 'www.doubao.com/code/chat/d123', `
+    <main style="height:180px;overflow:auto;overflow-anchor:none">
+      <div data-role="user" style="height:180px">PRIVATE</div>
+      <div data-role="assistant" style="height:180px">回复</div>
+    </main>`, { open: false });
+  await page.evaluate(() => {
+    const box = document.querySelector('main');
+    box.scrollTop = 180;
+    box.addEventListener('scroll', () => {
+      if (box.scrollTop || box.childElementCount > 2) return;
+      const previous = document.createElement('div');
+      previous.dataset.role = 'user';
+      previous.textContent = '更早的问题';
+      previous.style.height = '180px';
+      setTimeout(() => box.prepend(previous), 300);
+    });
+  });
+  await click('导出');
+  await root.getByLabel('选择第 1 条消息').uncheck();
+  await root.getByLabel('对话标题').fill('我的笔记');
+  await click('扫描长对话');
+  await button('取消扫描').waitFor({ state: 'detached', timeout: 15000 });
+  const [chat] = await json();
+  assert.equal(chat.id, 'd123');
+  assert.equal(chat.title, '我的笔记');
+  assert.equal(chat.scope, 'selection');
+  assert.deepEqual(chat.messages.map(m => m.text), ['更早的问题', '回复']);
+  assert.doesNotMatch(JSON.stringify(chat), /PRIVATE/);
+  assert.equal(await page.locator('main').evaluate(el => el.scrollTop), 360);
+});
+
+test('legacy chatglm cid, site title and manual preview refresh across routes', async t => {
+  const { page, click, json, root } = await fixture(t, 'chatglm.cn/main/alltools?cid=legacy123&sessionId=PRIVATE', `
+    <title>保留标题 - 智谱清言</title>
+    <div class="conversation question"><div class="question-txt">原问题</div></div>
+    <div class="conversation answer"><div class="markdown-body"><h2>答案</h2><p>正文</p></div></div>`);
+  const [chat] = await json();
+  assert.equal(chat.id, 'legacy123');
+  assert.equal(chat.title, '保留标题');
+  assert.ok(chat.messages[1].text.startsWith('## 答案\n\n正文'));
+  assert.doesNotMatch(JSON.stringify(chat), /PRIVATE/);
+  await click('加入清单');
+  await click('导出清单');
+  await root.locator('summary').click();
+  assert.ok((await root.locator('.queued').innerText()).includes('原问题'));
+  await page.evaluate(() => {
+    history.pushState({}, '', '/chat/agent/new456');
+    document.title = '新标题 - 智谱清言';
+    document.querySelector('.question-txt').textContent = '新问题';
+  });
+  await click('当前对话');
+  const [next] = await json();
+  assert.equal(next.id, 'new456');
+  assert.equal(next.title, '新标题');
+  assert.equal(next.messages[0].text, '新问题');
 });

@@ -5,3 +5,6 @@
 *.db-*
 
 /browser/node_modules/
+# Browser downloads may contain personal messages.
+aia-20??-??-??T*.json
+aia-20??-??-??T*.md

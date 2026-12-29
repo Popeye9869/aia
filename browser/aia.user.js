@@ -1,6 +1,7 @@
 // ==UserScript==
 // @name         AIA · AI 对话导出
 // @namespace    https://github.com/Popeye9869/aia
+// @author       AIA contributors
 // @version      0.3.0
 // @description  在本地预览、选择和导出 AI 对话。支持 Markdown 和可直接导入 AIA 的 JSON。
 // @license      Apache-2.0
@@ -21,6 +22,8 @@
 // @match        https://yuanbao.tencent.com/*
 // @match        https://chatglm.cn/*
 // @match        https://www.chatglm.cn/*
+// @match        https://agentmore.chatglm.cn/*
+// @match        https://chat.z.ai/*
 // @match        https://wenxin.baidu.com/*
 // @match        https://yiyan.baidu.com/*
 // @match        https://chat.baidu.com/*
@@ -47,14 +50,15 @@
     {
       key: 'deepseek', name: 'DeepSeek', hosts: ['chat.deepseek.com'],
       route: /^\/(?:a\/chat\/s|chat)\/([\w-]+)\/?$/,
-      user: '.fbb737a4, .ds-message:not(:has(.ds-markdown))',
+      sidebar: '.ds-scroll-area:not(:has(.ds-message))',
+      user: '.fbb737a4, .ds-message:has(.fbb737a4), .ds-message:not(:has(.ds-markdown))',
       assistant: '.ds-message:has(.ds-markdown), .ds-markdown',
       question: '.fbb737a4',
       answer: '.ds-markdown',
     },
     {
       key: 'doubao', name: '豆包', hosts: ['www.doubao.com', 'doubao.com'],
-      route: /^\/chat\/(?:\w+\/)?([\w-]+)\/?$/,
+      route: /^\/(?:code\/)?chat\/([\w-]+)\/?$/,
       user: '[data-testid="send_message"], [data-message-id].justify-end, [data-message-id]:has([data-testid="send_message"]), [data-message-id]:has(.bg-g-send-msg-bubble-bg)',
       assistant: '[data-testid="receive_message"], [data-message-id]:has(.flow-markdown-body), [data-message-id]:has([data-testid="receive_message"]), .flow-markdown-body',
       question: '[data-testid="message_text_content"], [class*="message-text-"], .bg-g-send-msg-bubble-bg',
@@ -63,8 +67,8 @@
     {
       key: 'kimi', name: 'Kimi', hosts: ['www.kimi.com', 'kimi.com', 'kimi.moonshot.cn'],
       route: /^\/(?:chat|conversation)\/([\w-]+)\/?$/,
-      user: '.segment-user, .user-content, .chat-content-item-user',
-      assistant: '.segment-assistant, .chat-content-item-assistant, .segment-container:not(:has(.user-content)):has(.markdown)',
+      user: '.segment-user, .user-content, .chat-content-item-user, .message-block.user',
+      assistant: '.segment-assistant, .chat-content-item-assistant, .message-block.assistant, .ai-message, .segment-container:not(:has(.user-content)):has(.markdown)',
       question: '.user-content, .segment-content-box',
       answer: '.segment-content-box, .markdown, .segment-code',
     },
@@ -72,8 +76,8 @@
       key: 'qianwen', name: '千问',
       hosts: ['www.qianwen.com', 'qianwen.com', 'qianwen.aliyun.com', 'tongyi.aliyun.com', 'www.tongyi.com'],
       route: /^\/(?:qianwen\/)?(?:chat|c|session)\/([\w-]+)\/?$/,
-      user: '.chat-question-card-wrap, .chat-question-wrap, .question-text-card, .questionItem, [class*="questionItem-"]',
-      assistant: '.chat-answers-card-wrap, .message-card-wrap.answer, .answerItem, [class*="answerItem-"]',
+      user: '.chat-question-card-wrap, .chat-question-wrap, .message-card-wrap.question, .question-text-card, .questionItem, [class*="questionItem-"]',
+      assistant: '.chat-answers-card-wrap, .message-card-wrap.answer, .answer-common-card, .answerItem, [class*="answerItem-"]',
       question: '.question-text-card, .question-markdown',
       answer: '.qk-markdown, .qk-markdown-react, #qk-markdown-react, .markdown-body, [class*="markdown-content-"]',
     },
@@ -95,26 +99,35 @@
       answer: '.hyc-content-md, .hyc-common-markdown, .hyc-content-text',
     },
     {
-      key: 'chatglm', name: '智谱清言', hosts: ['chatglm.cn', 'www.chatglm.cn'],
-      route: /^\/(?:main\/[\w-]+|chat|conversation)\/([\w-]+)\/?$/,
-      user: '.conversation.question, .question-txt, .message.user, .user-bubble',
-      assistant: '.conversation.answer, [class*="answer-content-wrap"], .message.assistant, .chat-message .markdown-body',
-      question: '.question-txt',
+      key: 'chatglm', name: '智谱清言', hosts: ['chatglm.cn', 'www.chatglm.cn', 'agentmore.chatglm.cn'],
+      route: /^\/(?:main\/[\w-]+|chat\/[\w-]+|conversation)\/([\w-]+)\/?$/,
+      queryIDs: ['cid'],
+      user: '.user-message-item, .conversation.question, .question-txt, .message.user, .user-bubble',
+      assistant: '.assistant-message-item, .conversation.answer, [class*="answer-content-wrap"], .message.assistant, .chat-message .markdown-body',
+      question: '.user-message-item__text-content, .question-txt, .question-text-style',
       answer: '[class*="answer-content-wrap"], .markdown-body, .md-body',
     },
     {
+      key: 'zai', name: 'Z.ai', hosts: ['chat.z.ai'],
+      route: /^\/(?:c|chat)\/([\w-]+)\/?$/,
+      user: '.user-message',
+      assistant: '.chat-assistant',
+      question: '.user-message-content, .whitespace-pre-wrap',
+      answer: '.markdown-prose, .chat-markdown',
+    },
+    {
       key: 'wenxin', name: '文心', hosts: ['wenxin.baidu.com', 'yiyan.baidu.com'],
-      route: /^\/(?:chat|conversation|dialog)\/([\w-]+)\/?$/,
-      user: '[class*="_c-ask_"], [class*="_right-bubble_"], .question-text, .user-msg',
-      assistant: '[class*="_c-answer_"], [class*="_left-bubble_"], .answer-content, .bot-msg',
-      question: '[class*="_ask-content_"], [class*="_query-fold-content_"]',
+      route: /^\/(?:chat|conversation|dialog|search)\/([\w-]+)\/?$/,
+      user: '[class*="_c-ask_"], [class*="_right-bubble_"], .question-text, .user-msg, .cs-question-bubble, .cs-question-pure-text',
+      assistant: '[class*="_c-answer_"], [class*="_left-bubble_"], .answer-content, .bot-msg, .answer-container, .cs-answer-container',
+      question: '[class*="_ask-content_"], [class*="_query-fold-content_"], .cs-question-pure-text',
       answer: '.cosd-markdown-content, [class*="_c-markdown-content_"], [class*="_markdown-content_"], .markdown-body',
     },
     {
       key: 'baidu', name: '百度文心助手', hosts: ['chat.baidu.com'],
       route: /^\/(?:search|chat)\/([\w-]+)\/?$/,
       user: '.cs-question-bubble, .cs-question-pure-text, [class*="_question-container_"]',
-      assistant: '.cs-answer-container, .chat-search-answer-generate-item, .chat-search-history-answer, [class*="_answer-container_"]',
+      assistant: '.cs-answer-container, .answer-container, .chat-search-answer-generate-item, .chat-search-history-answer, [class*="_answer-container_"]',
       question: '.cs-question-pure-text',
       answer: '.cosd-markdown-content, .cosd-markdown, .markdown-body',
     },
@@ -128,9 +141,9 @@
     {
       key: 'ima', name: '腾讯 ima', hosts: ['ima.qq.com'],
       route: /^\/(?:chat|conversation)\/([\w-]+)\/?$/,
-      user: '[class*="_userBubbleWrap_"], [class*="_userBubble_"], [class*="_mobileUserBubbleWrap_"]',
-      assistant: '[class*="_aiBubbleWrap_"], [class*="_aiBubble_"]',
-      question: '[class*="_mainContent_"], [class*="_userGeneralBubble_"]',
+      user: '[class*="userBubbleWrap"], [class*="userBubbleContainer"], [class*="_userBubble_"], [class*="_mobileUserBubbleWrap_"]',
+      assistant: '[class*="_aiBubbleWrap_"], [class*="_aiBubble_"], [class*="_aiContainer_"]',
+      question: '[class*="_mainContent_"], [class*="_userGeneralBubble_"], [class*="chatMainBubble"]',
       answer: '[class*="_markdown_"], [class*="_answerMarkdown_"], [class*="_mobileH5Markdown_"]',
     },
     {
@@ -160,7 +173,7 @@
       key: 'metaso', name: '秘塔 AI 搜索', hosts: ['metaso.cn'],
       route: /^\/(?:search|chat)\/([\w-]+)\/?$/,
       user: '[class*="search-title_result-title__"]',
-      assistant: '[class*="Search_search-result__"] .markdown-content, [class*="Search_search-result__"] .markdown-body',
+      assistant: '[class*="Search_search-result__"] .markdown-content, [class*="Search_search-result__"] .markdown-body, .result-responsive-layer .markdown-body',
       answer: '.markdown-body',
     },
   ];
@@ -281,7 +294,7 @@
   const human = roleSelector('user');
   const ai = roleSelector('assistant');
   const bubbles = [site.user, site.assistant, human, ai].join(', ');
-  const safeID = str => /^[\w.-]{1,180}$/.test(str || '') && !/^(?:new|index|home|default|undefined|null|\.+)$/i.test(str);
+  const safeID = str => /^[\w.-]{1,180}$/.test(str || '') && !/^(?:new|index|home|history|workbench|default|undefined|null|\.+)$/i.test(str);
 
   function readPage(doc = document) {
     let skipped = 0;
@@ -310,7 +323,7 @@
       const id = path.match(site.route)?.[1];
       if (safeID(id)) return id;
     }
-    for (const key of ['conversationId', 'conversation_id', 'chatId', 'chat_id']) {
+    for (const key of [...(site.queryIDs || []), 'conversationId', 'conversation_id', 'chatId', 'chat_id']) {
       const id = url.searchParams.get(key);
       if (safeID(id)) return id;
     }
@@ -342,7 +355,8 @@
 
   function titleFor(messages, doc) {
     const heading = outermost(doc, '[data-testid="conversation_title"], .hyc-page-title, .chat-header .chat-title, .conversation-title[aria-current="true"]')[0];
-    return heading?.innerText?.replace(/\s+/g, ' ').trim() || titleExcerpt(messages);
+    const title = doc.title.match(/^(.+?)\s+[-|–—]\s+(?:DeepSeek|豆包|Kimi(?: AI)?|千问|通义千问|Qwen|腾讯元宝|智谱清言|Z\.ai|文心一言|文心|讯飞星火|ima|商量|MiniMax|秘塔AI搜索)$/i);
+    return heading?.innerText?.replace(/\s+/g, ' ').trim() || title?.[1]?.trim() || titleExcerpt(messages);
   }
 
   function toChat(rows, scope = 'page', id = pageID(rows)) {
@@ -359,7 +373,8 @@
     const sidebar = 'aside, nav, [role="navigation"], [class*="sidebar" i], [class*="history" i], [data-testid*="conversation-list"]';
     const links = new Map();
     for (const link of document.querySelectorAll('a[href]')) {
-      if (!link.closest(sidebar) || link.closest(bubbles + ', article, [contenteditable="true"], [hidden], [aria-hidden="true"]')) continue;
+      if (!link.closest(sidebar) && !(site.sidebar && link.closest(site.sidebar))) continue;
+      if (link.closest(bubbles + ', article, [contenteditable="true"], [hidden], [aria-hidden="true"]')) continue;
       if (!link.getClientRects().length || invisible(link) || link.hasAttribute('download')) continue;
       let url;
       try { url = new URL(link.href); } catch { continue; }
@@ -433,16 +448,33 @@
   // Older messages may be prepended, or the entire visible window may be
   // recycled. Match only consecutive overlapping rows, never a global Set
   // of texts: identical questions can be asked twice.
+  const sameMessage = (a, b) => a.role === b.role && a.text === b.text &&
+    (!a.id || !b.id || a.id === b.id);
+
   function prepend(older, newer) {
     if (!newer.length) return older;
-    const same = (a, b) => a.role === b.role && a.text === b.text &&
-      (!a.id || !b.id || a.id === b.id);
+    let overlap = 0;
     for (let n = Math.min(older.length, newer.length); n > 0; n--) {
       let i = 0;
-      while (i < n && same(older[older.length - n + i].message, newer[i].message)) i++;
-      if (i === n) return [...older.slice(0, older.length - n), ...newer];
+      while (i < n && sameMessage(older[older.length - n + i].message, newer[i].message)) i++;
+      if (i !== n) continue;
+      const first = older[older.length - n];
+      if ((first.message.id && first.message.id === newer[0].message.id) ||
+          Math.abs(first.position - newer[0].position) < 2) {
+        return [...older.slice(0, older.length - n), ...newer];
+      }
+      // Repeated text without a stable row ID may match at multiple offsets.
+      overlap = overlap ? -1 : n;
     }
+    if (overlap > 0) return [...older.slice(0, older.length - overlap), ...newer];
     throw new Error('两屏消息无法衔接，已保留原预览。请等页面加载完成后重试。');
+  }
+
+  function windowOffset(rows, messages, start = 0) {
+    for (let i = start; i <= rows.length - messages.length; i++) {
+      if (messages.every((m, j) => sameMessage(m, rows[i + j].message))) return i;
+    }
+    return -1;
   }
 
   function viewport(rows) {
@@ -464,6 +496,7 @@
     const height = box.scrollHeight;
     const range = () => box.scrollHeight - box.clientHeight;
     const move = y => box.scrollTo({ top: y, behavior: 'instant' });
+    const position = () => box === document.scrollingElement ? 0 : box.getBoundingClientRect().top;
     const check = () => {
       if (signal.aborted) throw new Error('已取消扫描，原预览未变。');
       if (!box.isConnected || url !== location.href) throw new Error('页面已切换，请重新读取当前对话。');
@@ -486,18 +519,19 @@
         }
         check();
         if (!page.rows.length) throw new Error('消息尚未加载，已保留原预览。');
+        const y = box.scrollTop;
+        const offset = position();
+        for (const row of page.rows) row.position = row.el.getBoundingClientRect().top - offset + y;
         const oldCount = result.length;
         result = prepend(page.rows, result);
         skipped = Math.max(skipped, page.skipped);
         progress(result.length);
-        const y = box.scrollTop;
         const distance = reverse ? range() + y : y;
         if (distance <= 2) {
           if (result.length !== oldCount) steady = 0;
           if (++steady >= 3) {
             // A SPA can replace a conversation without changing the URL.
-            if (start.rows.some(row => !result.some(r => r.message.role === row.message.role &&
-                r.message.text === row.message.text && r.message.id === row.message.id))) {
+            if (windowOffset(result, start.rows.map(row => row.message)) < 0) {
               throw new Error('扫描期间内容有变化，已保留原预览。请稍后重试。');
             }
             return { rows: result, skipped };
@@ -505,8 +539,7 @@
         } else {
           steady = 0;
           // For a fully mounted list, jump directly to the first known row.
-          const offset = box === document.scrollingElement ? 0 : box.getBoundingClientRect().top;
-          const first = page.rows[0].el.getBoundingClientRect().top - offset;
+          const first = page.rows[0].position - y;
           const stride = Math.max(box.clientHeight * 0.55, -first - box.clientHeight * 0.2);
           move(y - Math.min(distance, stride));
         }
@@ -603,6 +636,9 @@
     .avatar { display: grid; place-items: center; align-self: flex-start; width: 23px; height: 23px; border-radius: 7px; background: #eef2f6; font-size: 11px; font-weight: 650; color: #455c72 }
     .avatar.assistant { color: var(--teal); background: #def5ee }
     .entry strong { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+    .entry summary { display: block; cursor: pointer }
+    .entry details[open] .small { display: none }
+    .queued { margin-top: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px }
     .small, .notice { font-size: 12px; color: var(--muted); line-height: 1.65; overflow-wrap: anywhere }
     .notice { margin: 12px 0; min-height: 20px }
     .notice.warn { color: #93530d }
@@ -687,7 +723,7 @@
   let format = 'json', batch = false, manual = false, customTitle = false;
   let originalTitle;
   let checks = [];
-  const all = new Set();
+  const checkedIndexes = new Set();
 
   function notify(text, type = '') {
     notice.className = 'notice ' + type;
@@ -734,15 +770,15 @@
   }
 
   function selectAll() {
-    all.clear();
-    chat.messages.forEach((_, i) => all.add(i));
+    checkedIndexes.clear();
+    chat.messages.forEach((_, i) => checkedIndexes.add(i));
   }
 
   function selected() {
     if (batch) return queue;
-    const messages = chat.messages.filter((_, i) => all.has(i));
+    const messages = chat.messages.filter((_, i) => checkedIndexes.has(i));
     if (!messages.length) return [];
-    const scope = all.size === chat.messages.length ? chat.scope : 'selection';
+    const scope = checkedIndexes.size === chat.messages.length ? chat.scope : 'selection';
     return [{ ...chat, title: chat.title.trim() || titleExcerpt(messages), scope, messages }];
   }
 
@@ -764,14 +800,35 @@
   }
 
   async function scanPage() {
+    if (sourceURL !== location.href) {
+      notify('页面已切换，请先重新读取。', 'warn');
+      return;
+    }
     const task = new AbortController();
     controller = task;
     draw();
     try {
       const result = await scan(task.signal, count => notify(`正在向上扫描，已读取 ${count} 条消息…`));
       if (task !== controller) return;
+      const index = windowOffset(result.rows, chat.messages);
+      const subset = checkedIndexes.size < chat.messages.length;
+      if (index < 0 || (subset && windowOffset(result.rows, chat.messages, index + 1) >= 0)) {
+        throw new Error('无法匹配之前选择的消息，原预览未变。请重新读取再扫描。');
+      }
+      const previous = chat;
+      const previousSelection = new Set(checkedIndexes);
+      chat = toChat(result.rows, 'scroll', previous.id);
+      originalTitle = chat.title;
+      if (customTitle) chat.title = previous.title;
+      skipped = result.skipped;
+      selectAll();
+      if (subset) {
+        for (let i = 0; i < previous.messages.length; i++) {
+          if (!previousSelection.has(i)) checkedIndexes.delete(index + i);
+        }
+      }
       controller = null;
-      applyPage(result, 'scroll');
+      draw();
       notify(`扫描到 ${chat.messages.length} 条消息。请核对首尾，网站可能未加载全部历史。`);
     } catch (error) {
       if (task !== controller) return;
@@ -802,7 +859,7 @@
       notify('先在对话中选中一段文字，然后点击「提问」或「回答」。', 'warn');
       return;
     }
-    all.add(chat.messages.length);
+    checkedIndexes.add(chat.messages.length);
     chat.messages.push({ role, text });
     originalTitle = titleExcerpt(chat.messages);
     selection.removeAllRanges();
@@ -814,10 +871,10 @@
       const check = element('input', '');
       check.type = 'checkbox';
       check.setAttribute('aria-label', `选择第 ${i + 1} 条消息`);
-      check.checked = all.has(i);
+      check.checked = checkedIndexes.has(i);
       check.addEventListener('change', () => {
-        if (check.checked) all.add(i);
-        else all.delete(i);
+        if (check.checked) checkedIndexes.add(i);
+        else checkedIndexes.delete(i);
         changed();
       });
       const avatar = element('span', 'avatar ' + msg.role, msg.role === 'user' ? '我' : 'AI');
@@ -839,9 +896,16 @@
         queue.splice(i, 1);
         draw();
       }, 'icon');
-      const summary = element('div', 'grow', element('strong', '', item.title),
-        element('span', 'small', `${item.messages.length} 条消息 · ${site.name}`));
-      list.append(row('entry', summary, remove));
+      const summary = element('summary', '', element('strong', '', item.title),
+        element('span', 'small', `${item.messages.length} 条消息 · 展开查看`));
+      const details = element('details', 'grow', summary);
+      details.addEventListener('toggle', () => {
+        if (details.open) {
+          const text = item.messages.map(m => (m.role === 'user' ? '我' : site.name) + '　' + m.text);
+          details.append(element('div', 'queued', text.join('\n\n')));
+        } else details.replaceChildren(summary);
+      });
+      list.append(row('entry', details, remove));
     }
   }
 
@@ -955,10 +1019,14 @@
 
   function draw() {
     const busy = !!controller;
-    const current = button('当前对话', null, () => { batch = false; draw(); });
+    const current = button('当前对话', null, () => {
+      batch = false;
+      if (!manual && sourceURL !== location.href) reload();
+      else draw();
+    });
     const saved = button('导出清单', null, () => { batch = true; draw(); });
     const history = button('侧栏历史', null, showHistory);
-    history.disabled = busy;
+    history.disabled = current.disabled = busy;
     saved.append(element('span', 'count', String(queue.length)));
     saved.disabled = busy;
     current.setAttribute('aria-pressed', String(!batch));
@@ -983,6 +1051,7 @@
     }, 'primary grow');
     const add = button('加入清单', 'add', addToQueue, 'secondary');
     const title = element('input', 'grow');
+    title.disabled = busy;
     title.setAttribute('aria-label', '对话标题');
     title.placeholder = '对话标题';
     title.value = chat.title;
@@ -994,24 +1063,25 @@
     const total = chat.messages.length;
     const check = element('input', '');
     check.type = 'checkbox';
+    check.disabled = busy;
     check.setAttribute('aria-label', '全选消息');
     const count = element('span', '');
     function changed() {
       // An automatically derived title must not reveal a deselected prompt.
       if (!customTitle) {
-        chat.title = all.size === total ? originalTitle
-          : titleExcerpt(chat.messages.filter((_, i) => all.has(i)));
+        chat.title = checkedIndexes.size === total ? originalTitle
+          : titleExcerpt(chat.messages.filter((_, i) => checkedIndexes.has(i)));
         title.value = chat.title;
       }
-      save.disabled = busy || (batch ? !queue.length : !all.size);
-      add.disabled = busy || !all.size;
-      check.checked = total > 0 && all.size === total;
-      check.indeterminate = all.size > 0 && all.size < total;
-      count.textContent = `已选 ${all.size} / ${total}`;
+      save.disabled = busy || (batch ? !queue.length : !checkedIndexes.size);
+      add.disabled = busy || !checkedIndexes.size;
+      check.checked = total > 0 && checkedIndexes.size === total;
+      check.indeterminate = checkedIndexes.size > 0 && checkedIndexes.size < total;
+      count.textContent = `已选 ${checkedIndexes.size} / ${total}`;
     }
     check.addEventListener('change', () => {
       if (check.checked) selectAll();
-      else all.clear();
+      else checkedIndexes.clear();
       for (const cb of checks) cb.checked = check.checked;
       changed();
     });
@@ -1056,6 +1126,7 @@
       panel.append(tools);
       if (total) {
         messageList(list, changed);
+        for (const cb of checks) cb.disabled = busy;
         panel.append(list);
         if (manual) list.scrollTop = list.scrollHeight;
       } else {
