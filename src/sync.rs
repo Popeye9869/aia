@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 
 use crate::{
     adapters::{Adapter, Input, Registry},
-    archive::Archive,
+    archive::{Archive, Batch},
     model::Source,
     render::single_line,
 };
@@ -70,6 +70,13 @@ struct Scanner<'a> {
 }
 
 impl Scanner<'_> {
+    fn commit(&mut self, version: &str, batch: Batch) -> Result<()> {
+        let (seen, added) = self.db.save(&self.source.name, version, batch)?;
+        self.progress.seen += seen;
+        self.progress.added += added;
+        Ok(())
+    }
+
     fn run(&mut self, registry: &Registry) -> Result<()> {
         let adapter = registry
             .get(&self.source.plugin)
@@ -114,22 +121,20 @@ impl Scanner<'_> {
         };
 
         let previous_errors = self.progress.errors;
-        adapter.scan(path, &mut |record| {
-            match record.and_then(|record| {
-                record.validate()?;
-                Ok(record)
-            }) {
-                Ok(record) => {
-                    let saved = self.db.save(name, version, &record)?;
-                    self.progress.seen += 1;
-                    self.progress.added += usize::from(saved);
-                }
-                Err(error) => self
-                    .progress
-                    .error(error.context(path.display().to_string())),
+        let mut batch = Batch::default();
+        let result = adapter.scan(path, &mut |record| {
+            if let Err(error) = record.and_then(|record| batch.push(record)) {
+                self.progress
+                    .error(error.context(path.display().to_string()));
+            }
+            if batch.full() {
+                self.commit(version, std::mem::take(&mut batch))?;
             }
             Ok(())
-        })?;
+        });
+        // A truncated stream may still have yielded complete independent conversations.
+        self.commit(version, batch)?;
+        result?;
 
         // A checkpoint is valid only after all snapshots AND their indexes are durable.
         // A crash in between just replays the input through the unique constraint.

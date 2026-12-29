@@ -29,13 +29,19 @@ pub fn json_line(out: &mut dyn Write, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-pub fn summary(out: &mut dyn Write, item: &Snapshot, excerpt: &str) -> Result<()> {
+pub fn summary(
+    out: &mut dyn Write,
+    id: i64,
+    source: &str,
+    title: &str,
+    excerpt: &str,
+) -> Result<()> {
     writeln!(
         out,
         "{}\t{}\t{}\t{}",
-        item.id,
-        single_line(&item.source),
-        single_line(&item.conversation.title),
+        id,
+        single_line(source),
+        single_line(title),
         single_line(excerpt)
     )?;
     Ok(())

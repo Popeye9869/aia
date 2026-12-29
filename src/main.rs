@@ -78,6 +78,8 @@ enum Action {
         plugin: String,
         path: PathBuf,
     },
+    /// 更新同一账号的来源路径，保留归档并重置文件检查点
+    Relocate { name: String, path: PathBuf },
     /// 同步指定来源或所有来源
     Sync {
         name: Option<String>,
@@ -162,10 +164,16 @@ fn execute(cli: Cli, out: &mut dyn Write) -> Result<bool> {
 
     let writable = matches!(
         cli.action,
-        Init | Add { .. } | Sync { .. } | Reindex | Restore { .. }
+        Init | Add { .. } | Relocate { .. } | Sync { .. } | Reindex | Restore { .. }
     );
     if matches!(cli.action, Init | Add { .. } | Restore { .. }) {
         fs::create_dir_all(&plugins)?;
+    } else {
+        ensure!(
+            path.try_exists()?,
+            "no archive at {}, run aia init",
+            path.display()
+        );
     }
     let _guard = if writable {
         Some(writer_lock(&home)?)
@@ -188,6 +196,12 @@ fn execute(cli: Cli, out: &mut dyn Write) -> Result<bool> {
             let path = absolute(&path)?;
             db.add(&name, &plugin, path.to_str().context("path must be UTF-8")?)?;
         }
+        Relocate { name, path } => {
+            db.relocate(
+                &name,
+                absolute(&path)?.to_str().context("path must be UTF-8")?,
+            )?;
+        }
         Sync { name, full } => {
             return sync::sync(&mut db, &registry()?, name.as_deref(), full, out);
         }
@@ -196,15 +210,15 @@ fn execute(cli: Cli, out: &mut dyn Write) -> Result<bool> {
                 json_line(out, &source)?;
             }
         }
-        List(selection) => db.visit(&selection.filter(None), None, |item| {
-            summary(out, &item, "")
+        List(selection) => db.list(&selection.filter(None), |id, source, title| {
+            summary(out, id, source, title, "")
         })?,
         Search { query, selection } => {
             ensure!(!query.is_empty(), "empty search query");
             let query = Query::new(&query);
             db.visit(&selection.filter(None), Some(&query), |item| {
                 if let Some(s) = query.snippet(&item.conversation) {
-                    summary(out, &item, &s)?;
+                    summary(out, item.id, &item.source, &item.conversation.title, &s)?;
                 }
                 Ok(())
             })?;

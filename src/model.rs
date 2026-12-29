@@ -55,8 +55,11 @@ impl Conversation {
         std::iter::once(self.title.as_str()).chain(self.events.iter().map(|e| e.text.as_str()))
     }
 
-    pub fn body(&self) -> Result<String> {
+    pub fn into_body(mut self) -> Result<String> {
+        // Move the source tree instead of cloning the largest part of a snapshot.
+        let raw = self.raw.take();
         let mut value = serde_json::to_value(self)?;
+        value["raw"] = raw;
         value.sort_all_objects();
         spaced_json(&value)
     }

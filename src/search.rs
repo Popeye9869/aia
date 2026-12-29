@@ -16,7 +16,7 @@ pub fn document(record: &Conversation) -> String {
     text
 }
 
-pub struct Query(String);
+pub struct Query(pub String);
 
 impl Query {
     pub fn new(input: &str) -> Self {

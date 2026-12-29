@@ -41,6 +41,40 @@ pub struct Archive {
     indexed: bool,
 }
 
+struct Pending {
+    origin: String,
+    body: String,
+    title: String,
+    text: String,
+}
+
+/// Amortize SQLite's durable commit cost across small records. A single large
+/// conversation is committed by itself. Parsing never holds a write transaction.
+#[derive(Default)]
+pub struct Batch {
+    records: Vec<Pending>,
+    bytes: usize,
+}
+
+impl Batch {
+    pub fn push(&mut self, record: Conversation) -> Result<()> {
+        record.validate()?;
+        let row = Pending {
+            origin: record.id.clone(),
+            title: record.title.clone(),
+            text: search::document(&record),
+            body: record.into_body()?,
+        };
+        self.bytes += row.body.len() + row.text.len();
+        self.records.push(row);
+        Ok(())
+    }
+
+    pub fn full(&self) -> bool {
+        self.records.len() >= 64 || self.bytes >= 2 * 1024 * 1024
+    }
+}
+
 #[derive(Default)]
 pub struct Filter<'a> {
     pub id: Option<i64>,
@@ -75,10 +109,10 @@ fn publish(tmp: NamedTempFile, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn index(db: &Connection, id: i64, item: &Conversation) -> Result<()> {
+fn index(db: &Connection, id: i64, title: &str, text: &str) -> Result<()> {
     db.execute(
         "INSERT INTO search_index(rowid,title,text) VALUES(?,?,?)",
-        params![id, item.title, search::document(item)],
+        params![id, title, text],
     )?;
     Ok(())
 }
@@ -88,8 +122,8 @@ fn rebuild(db: &Connection) -> Result<()> {
     let mut stmt = db.prepare("SELECT id, body FROM snapshots")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
-        let body: String = row.get(1)?;
-        index(db, row.get(0)?, &serde_json::from_str(&body)?)?;
+        let item: Conversation = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+        index(db, row.get(0)?, &item.title, &search::document(&item))?;
     }
     Ok(())
 }
@@ -145,6 +179,18 @@ impl Archive {
         Ok(())
     }
 
+    pub fn relocate(&mut self, name: &str, path: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        let updated = tx.execute(
+            "UPDATE sources SET path=?,state='new',last_ok=NULL,detail=NULL WHERE name=?",
+            params![path, name],
+        )?;
+        ensure!(updated == 1, "unknown source {name}");
+        tx.execute("DELETE FROM checkpoints WHERE source=?", [name])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn sources(&self, name: Option<&str>) -> Result<Vec<Source>> {
         let mut stmt = self.db.prepare(
             "SELECT name,plugin,path,state,last_ok,detail FROM sources
@@ -194,22 +240,98 @@ impl Archive {
         Ok(())
     }
 
-    pub fn save(&mut self, source: &str, version: &str, record: &Conversation) -> Result<bool> {
-        record.validate()?;
-        let body = record.body()?;
-        let hash = digest(&body);
+    pub fn save(&mut self, source: &str, version: &str, batch: Batch) -> Result<(usize, usize)> {
+        let seen = batch.records.len();
+        if seen == 0 {
+            return Ok((0, 0));
+        }
         let tx = self.db.transaction()?;
-        let added = tx.execute(
-            "INSERT INTO snapshots(source,origin,captured,version,hash,body)
-            VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%SZ','now'),?,?,?)
-            ON CONFLICT(source,origin,hash) DO NOTHING",
-            params![source, record.id, version, hash, body],
-        )?;
-        if added != 0 {
-            index(&tx, tx.last_insert_rowid(), record)?;
+        let mut added = 0;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO snapshots(source,origin,captured,version,hash,body)
+                VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%SZ','now'),?,?,?)
+                ON CONFLICT(source,origin,hash) DO NOTHING",
+            )?;
+            for record in batch.records {
+                let hash = digest(&record.body);
+                if insert.execute(params![source, record.origin, version, hash, record.body])? != 0
+                {
+                    index(&tx, tx.last_insert_rowid(), &record.title, &record.text)?;
+                    added += 1;
+                }
+            }
         }
         tx.commit()?;
-        Ok(added != 0)
+        Ok((seen, added))
+    }
+
+    fn rows(
+        &self,
+        projection: &'static str,
+        filter: &Filter<'_>,
+        query: Option<&Query>,
+        mut receive: impl FnMut(&rusqlite::Row<'_>) -> Result<()>,
+    ) -> Result<()> {
+        let mut sql = format!("SELECT {projection} FROM snapshots s WHERE 1");
+        let mut args: Vec<&dyn rusqlite::ToSql> = Vec::new();
+        if let Some(id) = &filter.id {
+            sql.push_str(" AND s.id=?");
+            args.push(id);
+        } else if !filter.history {
+            sql.push_str(
+                " AND s.id=(SELECT max(id) FROM snapshots
+                WHERE source=s.source AND origin=s.origin)",
+            );
+        }
+        if let Some(source) = &filter.source {
+            sql.push_str(" AND s.source=?");
+            args.push(source);
+        }
+        let phrase = query.and_then(Query::phrase);
+        if self.indexed
+            && let Some(query) = query
+        {
+            if let Some(value) = &phrase {
+                sql.push_str(" AND s.id IN (SELECT rowid FROM search_index WHERE text MATCH ?)");
+                args.push(value);
+            } else {
+                // One or two characters have no trigram. Scan the smaller folded
+                // projection instead of decoding every conversation and raw tree.
+                sql.push_str(" AND s.id IN (SELECT rowid FROM search_index WHERE instr(text,?)>0)");
+                args.push(&query.0);
+            }
+        }
+        sql.push_str(" ORDER BY s.id DESC");
+        let mut stmt = self.db.prepare(&sql)?;
+        let mut rows = stmt.query(&*args)?;
+        let mut found = false;
+        while let Some(row) = rows.next()? {
+            receive(row)?;
+            found = true;
+        }
+        ensure!(found || filter.id.is_none(), "unknown snapshot");
+        Ok(())
+    }
+
+    pub fn list(
+        &self,
+        filter: &Filter<'_>,
+        mut receive: impl FnMut(i64, &str, &str) -> Result<()>,
+    ) -> Result<()> {
+        let cols = if self.indexed {
+            "s.id,s.source,coalesce((SELECT title FROM search_index WHERE rowid=s.id),
+                json_extract(s.body,'$.title'))"
+        } else {
+            "s.id,s.source,json_extract(s.body,'$.title')"
+        };
+        self.rows(cols, filter, None, |row| {
+            receive(
+                row.get(0)?,
+                row.get_ref(1)?.as_str()?,
+                row.get_ref(2)?.as_str()?,
+            )
+        })
     }
 
     /// A single read transaction streams matching snapshots, newest first.
@@ -219,38 +341,23 @@ impl Archive {
         query: Option<&Query>,
         mut receive: impl FnMut(Snapshot) -> Result<()>,
     ) -> Result<()> {
-        let phrase = query.and_then(Query::phrase).filter(|_| self.indexed);
-        let mut sql = String::from("SELECT id,source,origin,captured,version,hash,body FROM snapshots s
-            WHERE (?1 IS NULL OR s.id=?1) AND (?2 IS NULL OR s.source=?2)
-            AND (?3 OR s.id=(SELECT max(id) FROM snapshots WHERE source=s.source AND origin=s.origin))");
-        if phrase.is_some() {
-            sql.push_str(" AND s.id IN (SELECT rowid FROM search_index WHERE text MATCH ?4)");
-        }
-        sql.push_str(" ORDER BY s.id DESC");
-        let mut stmt = self.db.prepare(&sql)?;
-        let mut args: Vec<&dyn rusqlite::ToSql> = vec![&filter.id, &filter.source];
-        let all = filter.history || filter.id.is_some();
-        args.push(&all);
-        if let Some(value) = &phrase {
-            args.push(value);
-        }
-        let mut rows = stmt.query(&*args)?;
-        let mut found = false;
-        while let Some(row) = rows.next()? {
-            let body: &str = row.get_ref(6)?.as_str()?;
-            receive(Snapshot {
-                id: row.get(0)?,
-                source: row.get(1)?,
-                origin: row.get(2)?,
-                captured: row.get(3)?,
-                version: row.get(4)?,
-                hash: row.get(5)?,
-                conversation: serde_json::from_str(body)?,
-            })?;
-            found = true;
-        }
-        ensure!(found || filter.id.is_none(), "unknown snapshot");
-        Ok(())
+        self.rows(
+            "id,source,origin,captured,version,hash,body",
+            filter,
+            query,
+            |row| {
+                let body: &str = row.get_ref(6)?.as_str()?;
+                receive(Snapshot {
+                    id: row.get(0)?,
+                    source: row.get(1)?,
+                    origin: row.get(2)?,
+                    captured: row.get(3)?,
+                    version: row.get(4)?,
+                    hash: row.get(5)?,
+                    conversation: serde_json::from_str(body)?,
+                })
+            },
+        )
     }
 
     pub fn reindex(&mut self) -> Result<()> {

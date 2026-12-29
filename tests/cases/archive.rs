@@ -209,3 +209,29 @@ fn kill_mid_sync_and_resume_after_durable_commit() {
     assert_eq!(s.ok(&["list", "--history"]).lines().count(), data.len());
     s.ok(&["verify"]);
 }
+
+#[test]
+fn moving_a_source_after_restore_preserves_identity_and_all_history() {
+    let s = Sandbox::new();
+    s.write("old.json", CHAT);
+    s.ok(&["add", "one", "chatgpt", "old.json"]);
+    s.ok(&["sync"]);
+    s.ok(&["backup", "backup"]);
+    s.ok(&["--home", "moved", "restore", "backup"]);
+    s.write("new.json", CHAT);
+    s.ok(&["--home", "moved", "relocate", "one", "new.json"]);
+    assert!(
+        s.ok(&["--home", "moved", "sync"])
+            .contains("seen=1 added=0 skipped=0")
+    );
+    s.write("new.json", CHAT.replace("分支一", "修订后的分支"));
+    assert!(s.ok(&["--home", "moved", "sync"]).contains("added=1"));
+    assert_eq!(
+        s.ok(&["--home", "moved", "list", "--history"])
+            .lines()
+            .count(),
+        2
+    );
+    assert_eq!(s.ok(&["list", "--history"]).lines().count(), 1);
+    s.fails(&["relocate", "missing", "new.json"]);
+}
