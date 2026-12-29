@@ -185,3 +185,47 @@ fn claude_project_tools_branches_and_subagents() {
     assert!(text.contains("parent=q model=test"));
     assert!(text.contains("session/agent-1"));
 }
+
+#[test]
+fn codex_prefers_plain_rollout_during_decompression() {
+    let s = Sandbox::new();
+    s.write(
+        "logs/rollout-a.jsonl.zst",
+        zstd::encode_all(LOG.as_bytes(), 1).unwrap(),
+    );
+    s.write(
+        "logs/rollout-a.jsonl",
+        format!(
+            "{LOG}{}",
+            json!({"type":"event_msg","payload":{"type":"task_complete","message":"newest"}})
+        ),
+    );
+    s.ok(&["add", "dir", "codex", "logs"]);
+    s.ok(&["add", "file", "codex", "logs/rollout-a.jsonl.zst"]);
+    s.ok(&["sync"]);
+    assert_eq!(s.ok(&["list", "--history"]).lines().count(), 2);
+    assert!(
+        s.ok(&["search", "newest", "--source", "dir"])
+            .contains("dir")
+    );
+    assert!(s.ok(&["search", "newest", "--source", "file"]).is_empty());
+}
+
+#[test]
+fn claude_fork_retains_parent_messages_in_its_own_session() {
+    let s = Sandbox::new();
+    let parent = r#"{"type":"user","sessionId":"parent","uuid":"q","message":{"role":"user","content":"opening"}}"#;
+    let reply = r#"{"type":"assistant","sessionId":"child","parentUuid":"q","message":{"role":"assistant","content":"fork"}}"#;
+    s.write("sessions/parent.jsonl", parent);
+    s.write("sessions/child.jsonl", format!("{parent}\n{reply}"));
+    s.ok(&["add", "project", "claude-code", "sessions"]);
+    s.ok(&["sync"]);
+    let rows = s.json(&["export"]);
+    assert_eq!(rows.len(), 2);
+    let child = rows.iter().find(|r| r["origin"] == "child").unwrap();
+    assert_eq!(child["plugin"], "claude-code");
+    assert_eq!(child["conversation"]["events"][0]["text"], "opening");
+    assert_eq!(child["conversation"]["events"][1]["parent"], "q");
+    s.write("sessions/unknown.jsonl", format!("{parent}\n{reply}"));
+    assert!(s.fails(&["sync"]).contains("ambiguous sessionId"));
+}

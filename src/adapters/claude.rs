@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
@@ -21,20 +21,28 @@ impl Adapter for ClaudeCode {
 
     fn scan(&self, path: &Path, emit: &mut Emit<'_>) -> Result<()> {
         let rows = json_lines(path, false)?;
-        let session = rows
+        let ids: BTreeSet<_> = rows
             .iter()
-            .find_map(|r| r["sessionId"].as_str())
+            .filter_map(|r| r["sessionId"].as_str())
             .filter(|s| !s.trim().is_empty())
-            .context("missing sessionId")?;
-        let mut id = session.to_owned();
-        // Claude Code stores sidechain transcripts under the parent's sessionId.
-        if let Some(stem) = path
+            .collect();
+        let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .filter(|s| s.starts_with("agent-"))
-        {
-            id = format!("{session}/{stem}");
-        }
+            .unwrap_or_default();
+        // A fork may include a copied prefix carrying the parent's sessionId.
+        let session = if ids.len() > 1 {
+            ensure!(ids.contains(stem), "ambiguous sessionId in transcript");
+            stem
+        } else {
+            *ids.first().context("missing sessionId")?
+        };
+        // Claude Code stores sidechain transcripts under the parent's sessionId.
+        let id = if stem.starts_with("agent-") {
+            format!("{session}/{stem}")
+        } else {
+            session.to_owned()
+        };
         let mut title = String::new();
         let mut events = Vec::new();
         for row in &rows {

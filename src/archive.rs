@@ -342,7 +342,8 @@ impl Archive {
         mut receive: impl FnMut(Snapshot) -> Result<()>,
     ) -> Result<()> {
         self.rows(
-            "id,source,origin,captured,version,hash,body",
+            "id,source,origin,captured,version,hash,body,
+                (SELECT plugin FROM sources WHERE name=s.source)",
             filter,
             query,
             |row| {
@@ -350,6 +351,7 @@ impl Archive {
                 receive(Snapshot {
                     id: row.get(0)?,
                     source: row.get(1)?,
+                    plugin: row.get(7)?,
                     origin: row.get(2)?,
                     captured: row.get(3)?,
                     version: row.get(4)?,

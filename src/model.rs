@@ -28,6 +28,7 @@ pub struct Event {
 pub struct Snapshot {
     pub id: i64,
     pub source: String,
+    pub plugin: String,
     pub origin: String,
     pub captured: String,
     pub version: String,

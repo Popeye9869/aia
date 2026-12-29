@@ -16,10 +16,19 @@ impl Adapter for Codex {
     }
 
     fn inputs(&self, root: &Path) -> Result<Vec<Result<Input>>> {
-        files(root, usize::MAX, |name| {
+        let mut entries = files(root, usize::MAX, |name| {
             name.starts_with("rollout-")
                 && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
-        })
+        })?;
+        // Codex can temporarily leave both files while materializing a rollout
+        // for append. Prefer the live plain file unless a user named the Zstd file.
+        if root.is_dir() {
+            entries.retain(|item| {
+                !matches!(item, Ok(Input::File(p)) if p.extension().is_some_and(|e| e == "zst")
+                    && p.with_extension("").symlink_metadata().is_ok_and(|m| m.is_file()))
+            });
+        }
+        Ok(entries)
     }
 
     fn scan(&self, path: &Path, emit: &mut Emit<'_>) -> Result<()> {
