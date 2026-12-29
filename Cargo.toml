@@ -1,0 +1,28 @@
+[package]
+name = "aia"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Local-first, extensible archive for AI conversations and agent sessions"
+license = "Apache-2.0"
+repository = "https://github.com/Popeye9869/aia"
+
+[dependencies]
+anyhow = "1"
+caseless = "0.2"
+clap = { version = "4.6", features = ["derive"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "backup"] }
+rustix = { version = "1", features = ["fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+sha2 = "0.11"
+tempfile = "3"
+walkdir = "2"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zstd = { version = "0.13", default-features = false }
+
+[profile.release]
+strip = "debuginfo"
+
+[lints.rust]
+unsafe_code = "forbid"

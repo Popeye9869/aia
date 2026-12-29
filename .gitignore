@@ -1,8 +1,5 @@
 .dsh-go/
-.venv/
-*.egg-info/
-build/
-dist/
-__pycache__/
+/target/
 *.sqlite*
-.ruff_cache/
+*.db
+*.db-*
