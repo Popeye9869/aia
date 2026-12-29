@@ -1,75 +1,129 @@
 # AIA · 本地 AI 对话归档
 
-Linux 命令行工具，Python 3.10+，运行时只用标准库和 SQLite。内置读取器只读取指定的本地文件，无需登录、联网或调用模型。Apache-2.0 许可。
+用一个 Rust 命令行程序保存、查找和导出不同来源的 AI 对话。归档保存在本机 SQLite 中。内置读取器只读本地文件，查询、校验、备份和导出都可以离线运行。
 
-## 安装和第一次归档
+| 插件 | 输入 | 覆盖范围 |
+| --- | --- | --- |
+| `codex` | Codex CLI 会话目录或单个 rollout 文件 | 普通及 Zstd 压缩 JSONL，消息、工具调用、结果和其他事件 |
+| `claude-code` | Claude Code 项目目录或单个 JSONL | 消息、工具块、父消息关系、单独的子代理会话 |
+| `chatgpt` | ChatGPT 官方导出的 ZIP、JSON 或解压目录 | 包中提供的会话树、分支、元数据和附件引用 |
 
-在 Arch Linux 上准备好 git、python 和 python-pip。以下命令使用独立虚拟环境。
+手机上的 ChatGPT 会话需要出现在[账号导出](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)中才可导入。AIA 不会登录账号、抓取云端历史或下载附件。当前发布目标是 Linux CLI。
+
+## 安装
+
+需要 Rust 1.89 以上、Cargo、Git 和 C 编译工具链。SQLite（含 FTS5）和 Zstd 随构建编译。在 Arch Linux 上可用 `sudo pacman -S --needed base-devel git rust` 准备环境。已有 rustup 工具链可直接使用。
 
 ```sh
-git clone https://github.com/Popeye9869/aia.git
-cd aia
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install .
+cargo install --locked --git https://github.com/Popeye9869/aia
+export PATH="$HOME/.cargo/bin:$PATH"
+aia --version
 aia init
 aia plugins
 ```
 
-按实际情况选择来源。每个账号或工作区使用唯一且稳定的名字，避免将不同账号的导出混到一个目录。
+已有源码时，在仓库根目录运行 `cargo install --locked --path .`。只想运行本地构建可用 `cargo build --release --locked`，程序在 `target/release/aia`。
+
+**从 0.1 升级**　先停用旧版定时任务，确认 `aia --version` 对应新程序。可先用 `aia backup before-upgrade.sqlite` 保存旧库。首次写入或 `aia init` 时自动补建索引及文件检查点，原快照编号、正文和来源配置保留。不要混用两个版本写入同一个库。
+
+## 第一次归档
+
+下方以 Codex CLI 为例。第一个参数 `work` 是自定义来源名。每个账号或工作区用不同的名字，避免把多个账号的文件放到同一个来源目录。
 
 ```sh
 aia add work codex ~/.codex/sessions
-aia add personal chatgpt ~/Downloads/chatgpt/conversations.json
-aia sync
+aia sync work
 aia status
-aia list
+aia list --source work
 aia search "STM32 DMA"
-aia search "中断" --source work --history
+aia search "中断" --history
 ```
 
-第一列是本地快照编号。将下方的 1 换成查询结果中的编号。重定向前设置权限，避免其他本地用户读到导出。
+按需添加其他来源。省略 `sync` 后的名称可同步全部已注册来源。
+
+```sh
+aia add coding claude-code ~/.claude/projects
+aia add personal chatgpt ~/Downloads/chatgpt.zip
+aia sync
+```
+
+- **Codex CLI** 会递归查找 `rollout-*.jsonl` 和 `rollout-*.jsonl.zst`。默认选择同名的普通文件。自定义 CODEX_HOME 或归档日志目录请指定实际路径。
+- **Claude Code** 会递归查找 `*.jsonl`。指定会话目录即可，不需要提供项目源码或账号配置。子代理的 `agent-*.jsonl` 单独归档。
+- **ChatGPT** 读取 ZIP 中或指定目录顶层的 `conversations*.json`，也可直接指定一个 JSON 文件。支持顶层数组、会话含 `mapping` 的格式。新导出可替换同一路径的旧文件再同步。无须手动解压 ZIP。
+
+没有真实会话也可以用仓库自带的合成样本试用，不影响默认归档。
+
+```sh
+cargo build --locked
+(
+  export AIA_HOME="$(mktemp -d)"
+  target/debug/aia add demo chatgpt tests/fixtures/conversations.json
+  target/debug/aia sync
+  target/debug/aia search 分支
+  target/debug/aia show 1
+  target/debug/aia verify
+)
+```
+
+## 浏览和导出
+
+列表和搜索结果的第一列是本地快照编号。默认每个会话显示最近新增的不同快照，`--history` 包含旧版本。搜索按字面子串匹配标题和事件正文，忽略大小写，可直接搜索中文、代码和路径。
 
 ```sh
 umask 077
 aia show 1
 aia export 1 --format md > discussion.md
+aia export --source work --history > work.jsonl
 aia export --history > all.jsonl
-aia verify
 ```
 
-- **Codex CLI** 支持单个 rollout JSONL 或递归扫描目录下的 `rollout-*.jsonl`。首行需有 `session_meta.payload.id`，后续解析消息并保留工具调用、输出和其他事件。不同事件可能重复描述同一条消息。末行未写完时跳过该文件，写完后再次运行 `aia sync work`。自定义 CODEX_HOME 或归档目录请显式指定。
-- **ChatGPT** 从[官方导出](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)解压后指定 JSON 文件或含 `conversations*.json` 的目录。支持顶层数组、每个会话含 mapping 的格式。手机会话仅在导出包含它时可见。更新时将同一账号的新文件放回原路径再同步。没有实时云同步、ZIP 解析或附件下载。
-- Markdown 按输入节点顺序展开，标明父节点，可能包含多个回答分支。JSONL 每行一个快照，含来源实例、原 ID、时间、插件版本、摘要和 conversation，后者包含结构化 events 和原始 JSON 值 raw。保留未知字段，空白和键顺序可能改变。请用安全模式查看不可信 Markdown。
+Markdown 按事件顺序展示，会标出可用的父节点、时间和模型。多个回答分支可能并列出现，请用安全模式查看来自不可信来源的 Markdown。JSONL 每行一个快照，含来源名、插件、原始会话 ID、获取时间、版本、摘要和 `conversation`。其中 `events` 供统一查询，`raw` 保留来源 JSON 值及未知字段。空白、对象键顺序和原文件字节可能变化。要完整恢复 AIA 请使用 SQLite 备份。
 
-## 持续运行与恢复
+## 同步和故障处理
 
-默认目录为 `~/.local/share/aia`，可用环境变量 `AIA_HOME` 指定。数据库 `archive.sqlite` 含来源路径、同步状态和明文对话。日志、工具输出和插件错误都可能包含秘密。使用私有目录、加密磁盘及加密备份，避免上传数据库和导出文件。
-
-可用 crontab 定时重扫，例如每小时同步 work，将路径改为实际安装位置。避免多个任务同时同步同一来源。
+`aia sync` 每次运行一轮。内置插件跳过没有变化的文件，对改动的文件重新解析。已归档内容按来源名、原会话 ID 和内容摘要去重。删除、截断或移走源文件不会删除旧快照。使用 `aia sync work --full` 忽略检查点重扫。Linux 上可按需在用户 crontab 中加入以下示例。
 
 ```cron
-15 * * * * flock -n "$HOME/.aia.lock" "$HOME/aia/.venv/bin/aia" sync work
+15 * * * * "$HOME/.cargo/bin/aia" sync work
 ```
 
-状态包括 new、running、ok、partial、failed。last_ok 为上次完整成功的 UTC 时间，detail 显示读取、新增、错误数量及最后错误。部分成功或失败时退出码为 1。强制停止可能留下 running，确认进程已退出后重新同步即可。源文件消失不会清理旧快照。
+`aia status` 输出 JSONL。状态有 `new`、`running`、`ok`、`partial` 和 `failed`。`last_ok` 是最后一次完整成功的 UTC 时间，`detail` 包含读取会话数、新增快照数、跳过文件数、错误数和最后一个错误。部分成功或失败时退出码为 1。进程被中断后可重新执行同步，写入锁会阻止多个 AIA 进程同时同步同一个库。
 
-使用 SQLite 在线备份生成独立文件，目标必须不存在。可将其交给 Restic 或 Borg。以下命令在新目录演练恢复，保留现有归档。
+- 日志尚未写完时，等写入完成后重试。出错文件不会记为已完成。
+- 如果日志目录移动了，用 `aia relocate work /new/path` 更新同一账号的路径，再同步。切换账号请另用 `add`。
+- `aia verify` 检查 SQLite 完整性、快照正文摘要、会话身份和索引内容。索引失效可运行 `aia reindex`。正文损坏请从可信备份恢复。
+
+## 数据、备份与恢复
+
+默认数据目录是 `~/.local/share/aia`。可通过 `AIA_HOME` 或优先级更高的 `--home` 改变目录。
+
+| 文件 | 用途 |
+| --- | --- |
+| `archive.sqlite` | 来源、同步状态、文件检查点、快照和搜索索引 |
+| `plugins/` | 自行安装的可执行插件 |
+| `writer.lock` | 写入进程互斥锁，文件可在进程结束后保留 |
+
+数据库、备份和导出均为**明文**，对话、工具输出及错误信息可能包含秘密。请使用私有目录和加密存储。只安装可信插件，外部程序拥有当前用户的权限。
 
 ```sh
 aia backup backup.sqlite
-restore=$(mktemp -d)
-install -m 600 backup.sqlite "$restore/archive.sqlite"
-AIA_HOME="$restore" aia verify
-AIA_HOME="$restore" aia list
+aia --home ./restored restore backup.sqlite
+aia --home ./restored verify
+aia --home ./restored list
 ```
 
-恢复后可将 AIA_HOME 指向新目录。备份包含来源配置，重新同步前检查路径并另行安装可信插件。verify 检查数据库结构、SQLite 完整性和快照正文 SHA-256，不能证明来源完整或抵御恶意篡改。JSONL 用于外部读取，原生恢复使用数据库备份。
+备份使用 SQLite 在线备份接口。备份和恢复都先校验临时副本，再写入新位置，拒绝覆盖已有目标。可将备份文件交给 Restic、Borg 或 NAS。备份包含来源路径，外部插件需另行安装。恢复后先核对 `status` 再启用同步。
 
-## 设计与开发
+## 开发
 
-核心 `archive.py` 负责存储和查询，`plugins.py` 负责发现、协议和调度，CLI 组合两者。内置模块通过包扫描发现，第三方使用[进程插件协议](PLUGINS.md)。单个插件异常会记录到对应来源，其他来源继续执行。
+- [插件协议及 Rust 示例](PLUGINS.md)
+- [架构决策、格式依据与边界](ARCHITECTURE.md)
+- [Apache-2.0 许可证](LICENSE)
 
-每次同步全量读取，按来源名、原始会话 ID 和规范化内容摘要去重。逐会话提交后才更新完成状态。默认显示最近新增的不同快照，回滚到已见内容不会改变排序。用 `--history` 查旧版本。持续增长的长日志会多次存储完整内容。中文、代码和路径使用大小写折叠后的字面子串扫描标题和事件正文，耗时随数据量增加。大文件需能装入内存。后续优先考虑文件游标、事件去重、搜索索引和更多来源。
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+```
 
-在仓库根目录运行 `python -m unittest discover -s tests -v`。测试使用合成样本和临时目录，覆盖账号隔离、分支、重复同步、截断重试、外部插件、离线读取及恢复。格式参考 [Codex 协议模型](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs)，上游格式变动可能需要更新适配器。
+测试使用隔离的临时目录和合成数据，包含真实子进程、强制中断、升级、去重、分支、损坏输入和备份恢复场景。
