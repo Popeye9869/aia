@@ -17,12 +17,14 @@ after(async () => { await browser?.close(); });
 // Real browser rendering and downloads with no site, account or network access.
 async function fixture(t, site, body, { open = true, expose = true } = {}) {
   const page = await browser.newPage({ viewport: { width: 1160, height: 820 }, acceptDownloads: true });
+  // Firefox checks offline mode before Playwright route interception.
+  if (engine === chromium) await page.context().setOffline(true);
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   const url = 'https://' + site;
-  await page.route('**/*', route => {
+  await page.context().route('**/*', route => {
     if (route.request().url().split('#')[0] !== url.split('#')[0]) {
       errors.push('Unexpected network call to ' + route.request().url());
       return route.abort();
@@ -283,4 +285,90 @@ test('cancelling, changing routes or encountering a gap never overwrites the old
   assert.equal(original.id, 'old');
   assert.equal(original.scope, 'page');
   assert.equal(original.messages[0].text, '旧内容');
+});
+
+test('sidebar collection opens only chosen same-origin chats and waits for stable answers', async t => {
+  const { page, click, button, root, json } = await fixture(t, 'www.kimi.com/chat/original', `
+    <aside>
+      <a href="/chat/c123?key=PRIVATE">第一次</a>
+      <a href="/chat/c123">重复链接</a>
+      <a href="/chat/c456">第二次</a>
+      <a href="/chat/c789">未选择</a>
+      <a href="/share/c111">分享链接</a>
+      <a href="https://www.kimi.com.example.test/chat/c222">外站</a>
+      <a href="/chat/c333" style="display:none">隐藏链接</a>
+      <a href="/chat/c444" download>不是会话</a>
+      <a href="javascript:void(0)">脚本</a>
+      <a href="/chat/c555#token=PRIVATE">非普通地址</a>
+    </aside>
+    <main><div class="segment-assistant"><a href="/chat/c900">正文</a></div></main>`);
+  const visits = [];
+  await page.context().route('**/*', route => {
+    visits.push(route.request().url());
+    const id = new URL(route.request().url()).pathname.split('/').pop();
+    return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+      <main><div class="segment-user">提问 ${id}</div><div class="segment-assistant">等待中</div></main>
+      <script>setTimeout(() => { document.querySelector('.segment-assistant').textContent = '回答完成'; }, 600)</script>
+    ` });
+  });
+  await click('侧栏历史');
+  assert.equal(await root.locator('.list input').count(), 3);
+  assert.ok(await button('读取并加入清单').isDisabled());
+  await root.getByLabel('选择 第一次').check();
+  await root.getByLabel('选择 第二次').check();
+  assert.deepEqual(visits, []);
+  await click('读取并加入清单');
+  await button('停止读取').waitFor({ state: 'hidden', timeout: 20000 });
+  assert.match(await root.locator('.notice').innerText(), /成功读取 2 \/ 2/);
+  assert.deepEqual(visits, ['https://www.kimi.com/chat/c123', 'https://www.kimi.com/chat/c456']);
+  await click('返回清单');
+  const items = await json('下载 2 段对话');
+  assert.deepEqual(items.map(c => c.id), ['c123', 'c456']);
+  assert.deepEqual(items.map(c => c.title), ['提问 c123', '提问 c456']);
+  assert.ok(items.every(c => c.messages[1].text === '回答完成'));
+  assert.doesNotMatch(JSON.stringify(items), /PRIVATE|正文|等待中/);
+  assert.equal(page.url(), 'https://www.kimi.com/chat/original');
+});
+
+test('a login redirect stops the batch without losing a completed chat', async t => {
+  const { page, click, button, root, json } = await fixture(t, 'chat.deepseek.com/a/chat/s/current',
+    '<nav><a href="/a/chat/s/id111">一</a><a href="/a/chat/s/id222">二</a><a href="/a/chat/s/id333">三</a></nav>');
+  const visits = [];
+  await page.context().route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    visits.push(path);
+    if (path.endsWith('id222')) return route.fulfill({
+      contentType: 'text/html', body: "<script>location.replace('/login')</script>",
+    });
+    return route.fulfill({ contentType: 'text/html; charset=utf-8',
+      body: '<div class="fbb737a4">提问</div><div class="ds-markdown">回答</div>' });
+  });
+  await click('侧栏历史');
+  await root.getByLabel(/选择全部/).check();
+  await click('读取并加入清单');
+  await button('停止读取').waitFor({ state: 'hidden', timeout: 12000 });
+  assert.match(await root.locator('.notice').innerText(), /页面发生跳转.*成功读取 1 \/ 3/);
+  assert.deepEqual(visits, ['/a/chat/s/id111', '/a/chat/s/id222', '/login']);
+  await click('返回清单');
+  const items = await json('下载 1 段对话');
+  assert.deepEqual(items.map(c => c.id), ['id111']);
+});
+
+test('a blocked popup and cancellation are recoverable', async t => {
+  const { page, root, click, button } = await fixture(t, 'www.kimi.com/chat/c123',
+    '<aside><a href="/chat/c456">历史</a></aside>');
+  await page.context().route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<main></main>' }));
+  await click('侧栏历史');
+  await root.getByLabel('选择 历史').check();
+  await page.evaluate(() => {
+    const open = window.open;
+    window.open = () => { window.open = open; return null; };
+  });
+  await click('读取并加入清单');
+  assert.match(await root.locator('.notice').innerText(), /浏览器阻止/);
+  await click('读取并加入清单');
+  await click('停止读取');
+  await button('停止读取').waitFor({ state: 'hidden' });
+  assert.match(await root.locator('.notice').innerText(), /已停止读取.*成功读取 0 \/ 1/);
+  assert.ok(await button('读取并加入清单').isEnabled());
 });

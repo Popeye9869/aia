@@ -182,7 +182,7 @@
     '.katex-html, .hljs-ln-numbers, .line-numbers-rows, .copy-code-button, .code-header',
   ].join(', ');
   const invisible = el => {
-    const style = getComputedStyle(el);
+    const style = el.ownerDocument.defaultView.getComputedStyle(el);
     return style.display === 'none' || style.visibility === 'hidden' || style.contentVisibility === 'hidden';
   };
 
@@ -283,10 +283,10 @@
   const bubbles = [site.user, site.assistant, human, ai].join(', ');
   const safeID = str => /^[\w.-]{1,180}$/.test(str || '') && !/^(?:new|index|home|default|undefined|null|\.+)$/i.test(str);
 
-  function readPage() {
+  function readPage(doc = document) {
     let skipped = 0;
     const rows = [];
-    for (const el of outermost(document, bubbles)) {
+    for (const el of outermost(doc, bubbles)) {
       // Do not infer the speaker from odd/even order. A window may start
       // mid-answer or contain multiple consecutive messages by one speaker.
       const user = el.matches(human) || (!el.matches(ai) && el.matches(site.user));
@@ -340,17 +340,69 @@
     return [...subject.replace(/\s+/g, ' ').trim()].slice(0, 60).join('');
   }
 
-  function titleFor(messages) {
-    const heading = outermost(document, '[data-testid="conversation_title"], .hyc-page-title, .chat-header .chat-title, .conversation-title[aria-current="true"]')[0];
+  function titleFor(messages, doc) {
+    const heading = outermost(doc, '[data-testid="conversation_title"], .hyc-page-title, .chat-header .chat-title, .conversation-title[aria-current="true"]')[0];
     return heading?.innerText?.replace(/\s+/g, ' ').trim() || titleExcerpt(messages);
   }
 
-  function toChat(rows, scope = 'page') {
+  function toChat(rows, scope = 'page', id = pageID(rows)) {
     const messages = rows.map(row => row.message);
     return {
-      provider: site.key, host: location.hostname, id: pageID(rows),
-      title: titleFor(messages), scope, messages,
+      provider: site.key, host: location.hostname, id,
+      title: titleFor(messages, rows[0]?.el.ownerDocument || document), scope, messages,
     };
+  }
+
+  // Only explicit choices from a site's own rendered history. Do not follow
+  // links from chat text, external origins, share pages or arbitrary queries.
+  function historyLinks() {
+    const sidebar = 'aside, nav, [role="navigation"], [class*="sidebar" i], [class*="history" i], [data-testid*="conversation-list"]';
+    const links = new Map();
+    for (const link of document.querySelectorAll('a[href]')) {
+      if (!link.closest(sidebar) || link.closest(bubbles + ', article, [contenteditable="true"], [hidden], [aria-hidden="true"]')) continue;
+      if (!link.getClientRects().length || invisible(link) || link.hasAttribute('download')) continue;
+      let url;
+      try { url = new URL(link.href); } catch { continue; }
+      if (url.origin !== location.origin || url.username || url.password || url.hash) continue;
+      const id = url.pathname.match(site.route)?.[1];
+      if (!safeID(id) || (!/\d/.test(id) && id.length < 12) || links.has(id)) continue;
+      if (/\/(delete|clear|share|export|logout|archive|new|create)\//i.test(url.pathname)) continue;
+      const title = link.innerText.replace(/\s+/g, ' ').trim() || id;
+      links.set(id, { id, title, path: url.pathname });
+    }
+    return [...links.values()];
+  }
+
+  // Reuse a single browser tab. Never follow up a redirect or take over a tab
+  // navigated by the user. Wait for the question/answer pair to stop changing.
+  async function readHistoryTab(tab, link, previous, signal) {
+    const started = Date.now();
+    const parentURL = location.href;
+    let snapshot = '', lastUpdate = started;
+    while (Date.now() - started < 18000) {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      if (signal.aborted || parentURL !== location.href) throw new Error('已停止读取');
+      if (tab.closed) throw new Error('读取标签页已关闭');
+      const doc = tab.document;
+      if (doc === previous) continue;
+      if (tab.location.origin !== location.origin || tab.location.pathname !== link.path) {
+        throw new Error('页面发生跳转，已停止读取');
+      }
+      if (doc.readyState === 'loading') continue;
+      const { rows, skipped } = readPage(doc);
+      const ready = !skipped && rows.some(r => r.message.role === 'user') &&
+        rows.some(r => r.message.role === 'assistant') &&
+        !rows.some(r => r.el.closest('[data-is-streaming="true"], [aria-busy="true"]'));
+      if (!ready) { snapshot = ''; continue; }
+      const now = JSON.stringify(rows.map(r => r.message));
+      if (now !== snapshot) {
+        snapshot = now;
+        lastUpdate = Date.now();
+      } else if (Date.now() - lastUpdate >= 1200) {
+        return toChat(rows, 'page', link.id);
+      }
+    }
+    return null;
   }
 
   function asMarkdown(chats) {
@@ -694,14 +746,19 @@
     return [{ ...chat, title: chat.title.trim() || titleExcerpt(messages), scope, messages }];
   }
 
+  function enqueue(item) {
+    if (queue.some(c => c.id === item.id && JSON.stringify(c) === JSON.stringify(item))) return false;
+    queue.push(item);
+    return true;
+  }
+
   function addToQueue() {
     const [item] = selected();
     if (!item) return;
-    if (queue.some(c => c.id === item.id && JSON.stringify(c) === JSON.stringify(item))) {
+    if (!enqueue(item)) {
       notify('这份对话已经在清单中。');
       return;
     }
-    queue.push(item);
     draw();
     notify('已加入清单。在当前标签页打开另一段对话后可继续添加。', 'ok');
   }
@@ -788,10 +845,120 @@
     }
   }
 
+  function showHistory() {
+    const links = historyLinks();
+    const back = button('返回清单', null, () => { batch = true; draw(); }, 'secondary');
+    const title = row('brand', element('span', 'grow', '选择侧栏历史'), button('关闭', 'close', closePanel, 'icon'));
+    notice = element('div', 'notice');
+    notice.setAttribute('role', 'status');
+    panel.replaceChildren(title, notice);
+    if (!links.length) {
+      notify('此页没有可读取的同站会话链接。');
+      panel.append(element('div', 'empty', '可展开历史侧栏后重试。若网站不提供会话链接，请打开各段对话后逐个加入清单。'),
+        row('actions', back, button('重新查找', 'refresh', showHistory, 'primary grow')));
+      return;
+    }
+
+    notify('按顺序在一个新标签页打开所选链接。仅采集加载出的问答，请在下载前核对清单。');
+    const list = element('div', 'list');
+    const toggle = element('input', '');
+    toggle.type = 'checkbox';
+    const count = element('span', '');
+    const cancel = button('停止读取', 'close', () => controller?.abort(), 'secondary');
+    const start = button('读取并加入清单', 'add', startBatch, 'primary grow');
+    cancel.hidden = true;
+    const entries = links.map(link => {
+      const choice = element('input', '');
+      choice.type = 'checkbox';
+      choice.setAttribute('aria-label', '选择 ' + link.title);
+      choice.addEventListener('change', refresh);
+      const status = element('span', 'small', '…' + link.id.slice(-8));
+      const detail = element('div', 'grow', element('strong', '', link.title), status);
+      list.append(element('label', 'row entry', choice, detail));
+      return { link, choice, status };
+    });
+    function refresh() {
+      const available = entries.filter(e => !e.choice.disabled);
+      const n = available.filter(e => e.choice.checked).length;
+      toggle.indeterminate = n > 0 && n !== available.length;
+      toggle.checked = n > 0 && n === available.length;
+      toggle.disabled = !available.length;
+      count.textContent = `选择全部 · 已选 ${n} / ${available.length}`;
+      start.disabled = !n;
+    }
+    toggle.addEventListener('change', () => {
+      for (const { choice } of entries) if (!choice.disabled) choice.checked = toggle.checked;
+      refresh();
+    });
+    panel.append(row('tools', element('label', 'row', toggle, count)), list,
+      row('actions', back, cancel, start));
+    refresh();
+
+    async function startBatch() {
+      const targets = entries.filter(e => !e.choice.disabled && e.choice.checked);
+      if (!targets.length || controller) return;
+      const tab = window.open('about:blank', '_blank');
+      if (!tab) {
+        notify('浏览器阻止了新标签页。请允许此站点打开弹窗后重试，或手动加入清单。', 'warn');
+        return;
+      }
+      tab.opener = null;
+      const job = new AbortController();
+      controller = job;
+      back.disabled = toggle.disabled = true;
+      for (const { choice } of entries) choice.disabled = true;
+      cancel.hidden = false;
+      start.hidden = true;
+      let path = null, complete = 0, stopped = '';
+      try {
+        for (const [i, entry] of targets.entries()) {
+          if (job.signal.aborted) throw new Error('已停止读取');
+          if (tab.closed || (path && tab.location.pathname !== path)) throw new Error('读取标签页已关闭或切换');
+          const { link, status } = entry;
+          notify(`正在读取 ${i + 1} / ${targets.length}。可随时停止，保留已加入的内容。`);
+          status.textContent = '正在等待问答加载…';
+          const previous = tab.document;
+          path = link.path;
+          tab.location.replace(location.origin + path);
+          const item = await readHistoryTab(tab, link, previous, job.signal);
+          if (item) {
+            status.textContent = (enqueue(item) ? '已加入' : '清单已有') + ` · ${item.messages.length} 条消息`;
+            entry.choice.checked = false;
+            entry.done = true;
+            complete++;
+          } else {
+            status.textContent = '未能确认问答，请手动打开核对';
+          }
+        }
+      } catch (error) {
+        stopped = error.name === 'SecurityError' ? '网站限制读取或登录已失效' : error.message;
+      } finally {
+        try {
+          if (!tab.closed && (tab.location.href === 'about:blank' ||
+              (tab.location.origin === location.origin && tab.location.pathname === path))) tab.close();
+        } catch { /* Leave a redirected tab under the user's control. */ }
+      }
+      if (controller !== job) return;
+      controller = null;
+      for (const entry of entries) {
+        entry.choice.disabled = !!entry.done;
+        if (entry.status.textContent === '正在等待问答加载…') entry.status.textContent = '读取已中止';
+      }
+      back.disabled = false;
+      cancel.hidden = true;
+      start.hidden = false;
+      refresh();
+      const summary = `成功读取 ${complete} / ${targets.length}，清单共 ${queue.length} 段。`;
+      notify((stopped ? stopped + '。' : '') + summary, complete < targets.length ? 'warn' : 'ok');
+    }
+  }
+
   function draw() {
     const busy = !!controller;
     const current = button('当前对话', null, () => { batch = false; draw(); });
     const saved = button('导出清单', null, () => { batch = true; draw(); });
+    const history = button('侧栏历史', null, showHistory);
+    history.disabled = busy;
     saved.append(element('span', 'count', String(queue.length)));
     saved.disabled = busy;
     current.setAttribute('aria-pressed', String(!batch));
@@ -799,7 +966,7 @@
     const headline = row('brand', element('span', 'mark', icon('box')),
       element('span', 'grow', 'AIA 对话导出'), element('span', 'pill', site.name),
       button('关闭', 'close', closePanel, 'icon'));
-    panel.replaceChildren(headline, row('tabs', current, saved));
+    panel.replaceChildren(headline, row('tabs', current, saved, history));
     const list = element('div', 'list');
     notice = element('div', 'notice');
     notice.setAttribute('role', 'status');
