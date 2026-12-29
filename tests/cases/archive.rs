@@ -166,7 +166,9 @@ fn single_writer_does_not_prevent_offline_reads() {
     assert!(s.fails(&["sync"]).contains("writer"));
     assert_eq!(s.ok(&["list"]).lines().count(), 1);
     s.ok(&["backup", "while-locked.sqlite"]);
-    drop(lock);
+    // Parallel tests may be between fork and exec, briefly holding a copy of
+    // this descriptor. Explicit LOCK_UN releases the shared lock immediately.
+    lock.unlock().unwrap();
     s.ok(&["sync"]);
 }
 
