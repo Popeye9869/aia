@@ -1,4 +1,4 @@
-# AIA 0.2 架构决策
+# AIA 0.3 架构决策
 
 ## 一个 Rust 程序，两个扩展入口
 
@@ -13,6 +13,14 @@ Linux 下的安装单元是 `aia` 可执行文件。Rust 2024、clap、Serde 和
 | [archive](src/archive.rs)、[search](src/search.rs) | 事务、内容去重、索引、查询、校验与备份 |
 
 内置读取器各自实现 `Adapter`，共享通用文件和 JSONL 工具，不相互调用。外部程序经 [external](src/adapters/external.rs) 适配相同接口。新来源可直接安装进程插件，使用[协议 v1](PLUGINS.md)，无须更改核心或现有插件。插件返回的会话与单条错误均通过同一个回调交付。普通读取失败、部分成功、协议版本不匹配及进程超时只影响相关输入或来源。外部进程没有权限沙箱，内置读取器在主进程中运行。
+
+## 网页采集边界
+
+[AIA 油猴脚本](browser/aia.user.js) 作为独立的采集端，在浏览器内按用户选择读取页面。将各站域名、路由和消息节点规则集中在 `providers` 中。站点改版时可单独更新脚本。共享逻辑负责过滤页面控件、转换 Markdown、拼接滚动窗口和预览。采集端没有常驻服务，不与本机数据库通信。
+
+用户通过文件交付 [`aia.web.v1` 格式](browser/README.md#开发与验证)。[Rust web 读取器](src/adapters/web.rs) 只理解此格式，不含站点分支。一次读取一份下载文件，验证格式后分别解析会话。会话标识是站点键与站内编号的组合，账号仍由来源名划分。导出时间留在文件外层。重新组合相同的会话或再次下载时，文件时间戳不会造成额外快照。网页上不能确定会话身份时，脚本生成临时编号，避免按标题或首条消息错误合并。
+
+网页输入的 `raw` 是下载文件里的会话对象。脚本不保存整页 HTML 或登录凭据。网页只展示部分消息时，脚本仅能导出这些内容。即使文件全部同步成功，也无法据此断言该账号的历史已全部采集。手动摘录、长对话扫描和普通预览使用不同的 `scope`，各次采集的历史由归档层保留。
 
 ## 存储与同步
 
@@ -35,4 +43,5 @@ Linux 下的安装单元是 `aia` 可执行文件。Rust 2024、clap、Serde 和
 - Codex CLI 的 [rollout 测试](https://github.com/openai/codex/blob/main/codex-rs/rollout/src/recorder_tests.rs)和[压缩处理](https://github.com/openai/codex/blob/main/codex-rs/rollout/src/compression.rs)展示了 `session_meta`、`response_item` 和普通文件优先规则。工具调用及其他未知事件以 JSON 文本保留。不同事件可能描述同一条消息。
 - Claude Code 的[会话存储说明](https://code.claude.com/docs/en/how-claude-code-works)和 [SubagentStop](https://code.claude.com/docs/en/hooks#subagentstop) 说明项目 JSONL 和子代理路径。当前读取带 `sessionId` 的记录，解析字符串或数组形式的消息内容。遇到多个会话 ID 时按匹配的文件名识别分叉，无法判定则报错。
 - ChatGPT 的[官方导出说明](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)提供获取方式。实际 JSON 结构以[已测样本](tests/fixtures/conversations.json)为准。按输入映射枚举所有节点，不只沿当前分支读取。ZIP 仅读取会话分片，不在磁盘提取条目。
-- 测试数据为合成样本，不含私人聊天。不同客户端和服务版本可能改变格式。单个 Agent 日志或一棵会话树需要能放入内存。修改长日志会再次保存完整快照。下一步可评估事件级去重、附件内容寻址和更多独立来源。当前没有账号在线同步、附件抓取、跨设备服务或内建加密。
+- 网页脚本的[浏览器测试](browser/tests/export.test.mjs)覆盖合成 DOM、真实下载、跨标签页读取和 CLI 导入。页面布局、虚拟滚动、登录状态及浏览器策略都会影响可见内容。没有后端账号同步或附件抓取。
+- 测试数据为合成样本，不含私人聊天。不同客户端和服务版本可能改变格式。单个 Agent 日志、一棵会话树或一份网页导出文件需要能放入内存。修改长日志会再次保存完整快照。下一步可评估事件级去重、附件内容寻址和更多独立来源。当前没有跨设备服务或内建加密。

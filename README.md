@@ -2,13 +2,36 @@
 
 用一个 Rust 命令行程序保存、查找和导出不同来源的 AI 对话。归档保存在本机 SQLite 中。内置读取器只读本地文件，查询、校验、备份和导出都可以离线运行。
 
+**网页对话**　[安装 AIA 油猴脚本](https://raw.githubusercontent.com/Popeye9869/aia/main/browser/aia.user.js) · [站点列表和操作说明](browser/README.md)。可以单独保存 Markdown，也可以导出 JSON 交给 Rust CLI 归档。
+
 | 插件 | 输入 | 覆盖范围 |
 | --- | --- | --- |
 | `codex` | Codex CLI 会话目录或单个 rollout 文件 | 普通及 Zstd 压缩 JSONL，消息、工具调用、结果和其他事件 |
 | `claude-code` | Claude Code 项目目录或单个 JSONL | 消息、工具块、父消息关系、单独的子代理会话 |
 | `chatgpt` | ChatGPT 官方导出的 ZIP、JSON 或解压目录 | 包中提供的会话树、分支、元数据和附件引用 |
+| `web` | AIA 油猴脚本下载的 JSON 文件或目录 | 当前页面、手动摘录、滚动扫描或选中的多段对话 |
 
-手机上的 ChatGPT 会话需要出现在[账号导出](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)中才可导入。AIA 不会登录账号、抓取云端历史或下载附件。当前发布目标是 Linux CLI。
+手机上的 ChatGPT 会话需要出现在[账号导出](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data)中才可导入。CLI 不登录账号或下载附件。网页脚本在用户操作后读取浏览器里能打开的对话。
+
+## 从国内 AI 网站导出
+
+覆盖 DeepSeek、豆包、Kimi、千问、腾讯元宝、智谱清言、文心、讯飞星火等[16 组站点规则](browser/README.md#站点)。网页结构变化会影响自动识别。
+
+1. 安装 [Tampermonkey](https://www.tampermonkey.net/) 和[脚本](https://raw.githubusercontent.com/Popeye9869/aia/main/browser/aia.user.js)，刷新对话页。
+2. 等回答结束，点击右侧 **导出**，核对提问、回答和首尾消息。可以逐条勾选、扫描长对话，也可在 **侧栏历史** 中选取网站提供普通链接的会话。
+3. 选 **Markdown** 可直接阅读。要导入 AIA，请选 **AIA JSON**，将下载的 `aia-*.json` 保存到该账号的专用目录。跨设备使用时可将文件复制到运行 CLI 的电脑。
+
+安装或升级到 0.3 之后，在保存文件的电脑上执行以下命令。每个目录只需注册一次，后续下载完成后重复运行 `aia sync chats` 即可。
+
+```sh
+aia add chats web ~/Downloads/aia-personal
+aia sync chats
+aia list --source chats
+aia search "借用" --source chats --history
+aia verify
+```
+
+只导入网页上实际读到的内容。仅在选择侧栏历史并点击读取后，脚本才会在新标签页依次打开所选的本站对话。历史列表、长对话、手机消息和附件都可能不完整。下载文件是明文，请保存在私有目录。
 
 ## 安装
 
@@ -50,6 +73,7 @@ aia sync
 - **Codex CLI** 会递归查找 `rollout-*.jsonl` 和 `rollout-*.jsonl.zst`。默认选择同名的普通文件。自定义 CODEX_HOME 或归档日志目录请指定实际路径。
 - **Claude Code** 会递归查找 `*.jsonl`。指定会话目录即可，不需要提供项目源码或账号配置。子代理的 `agent-*.jsonl` 单独归档。
 - **ChatGPT** 读取 ZIP 中或指定目录顶层的 `conversations*.json`，也可直接指定一个 JSON 文件。支持顶层数组、会话含 `mapping` 的格式。新导出可替换同一路径的旧文件再同步。无须手动解压 ZIP。
+- **网页导出** 可直接指定一份 AIA JSON。指定目录时只读取顶层 `aia-*.json`，跳过 Markdown、下载临时文件和子目录。站点与会话编号共同标识对话，账号靠来源名区分。多次下载同一内容时，导出时间不参与去重。
 
 没有真实会话也可以用仓库自带的合成样本试用，不影响默认归档。
 
@@ -118,6 +142,7 @@ aia --home ./restored list
 
 - [插件协议及 Rust 示例](PLUGINS.md)
 - [架构决策、格式依据与边界](ARCHITECTURE.md)
+- [网页导出格式和浏览器测试](browser/README.md#开发与验证)
 - [Apache-2.0 许可证](LICENSE)
 
 ```sh
