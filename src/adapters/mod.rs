@@ -4,6 +4,7 @@ mod chatgpt;
 mod claude;
 mod codex;
 mod external;
+mod web;
 
 use std::{
     collections::BTreeMap,
@@ -60,6 +61,7 @@ pub fn discover(dir: &Path, timeout: Duration) -> Result<Registry> {
     plugins.insert("codex".into(), Box::new(codex::Codex));
     plugins.insert("chatgpt".into(), Box::new(chatgpt::ChatGpt));
     plugins.insert("claude-code".into(), Box::new(claude::ClaudeCode));
+    plugins.insert("web".into(), Box::new(web::Web));
 
     if dir.try_exists()? {
         for entry in fs::read_dir(dir)? {

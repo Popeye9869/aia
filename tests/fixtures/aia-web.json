@@ -1,0 +1,26 @@
+{
+  "format": "aia.web.v1",
+  "exported_at": "2026-06-25T09:10:11.000Z",
+  "conversations": [
+    {
+      "provider": "deepseek",
+      "id": "sample",
+      "title": "Rust 的所有权",
+      "scope": "page",
+      "messages": [
+        { "id": "1", "role": "user", "text": "怎么借用字符串？" },
+        { "id": "2", "role": "assistant", "text": "传入 &str 即可。", "model": "sample" }
+      ]
+    },
+    {
+      "provider": "kimi",
+      "id": "sample",
+      "title": "归档测试",
+      "scope": "scroll",
+      "messages": [
+        { "role": "user", "text": "英文的 archive 是什么意思？" },
+        { "role": "assistant", "text": "这里是归档的意思。" }
+      ]
+    }
+  ]
+}

@@ -12,6 +12,7 @@ mod cases {
     pub mod adapters;
     pub mod archive;
     pub mod plugins;
+    pub mod web;
 }
 
 const CHAT: &str = include_str!("fixtures/conversations.json");
