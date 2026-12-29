@@ -1,0 +1,24 @@
+[
+  {
+    "conversation_id": "same",
+    "title": "DMA 通道",
+    "create_time": 1733059202.234,
+    "current_node": "a",
+    "mapping": {
+      "root": {"parent":null,"children":["q"],"message":null},
+      "q": {
+        "parent":"root","children":["z","a"],
+        "message":{"id":"msg1","author":{"role":"user"},"create_time":1733059202.234,"content":{"content_type":"text","parts":["中文 /src/a.c"]}}
+      },
+      "z": {
+        "parent":"q","children":[],
+        "message":{"id":"msg2","author":{"role":"assistant"},"create_time":1733059202.5,"metadata":{"model_slug":"test"},"content":{"content_type":"text","parts":["分支一"]}}
+      },
+      "a": {
+        "parent":"q","children":[],
+        "message":{"id":"msg3","author":{"role":"assistant"},"content":{"content_type":"multimodal_text","parts":["分支二",{"content_type":"image_asset_pointer","asset_pointer":"file-service://sample"}]}}
+      }
+    },
+    "unknown":{"retain":true}
+  }
+]

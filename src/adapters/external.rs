@@ -91,5 +91,5 @@ fn decode(line: &[u8]) -> Result<Conversation> {
     if let Some(error) = obj.get("error") {
         bail!("{}", error.as_str().unwrap_or("plugin reported an error"));
     }
-    Ok(serde_json::from_value(obj)?)
+    Ok(serde_json::from_slice(line)?)
 }

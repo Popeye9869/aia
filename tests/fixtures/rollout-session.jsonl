@@ -1,0 +1,6 @@
+{"timestamp":"2026-05-01T14:07:01Z","type":"session_meta","payload":{"id":"same","timestamp":"2026-05-01T14:07:00Z","cwd":"/tmp/project","cli_version":"0.125.0","source":"cli","model_provider":"openai"}}
+{"timestamp":"2026-05-01T14:07:04Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"中文 STM32 DMA /src/a.c"}]}}
+{"timestamp":"2026-05-01T14:07:05Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"pwd\"}","call_id":"call-1"}}
+{"timestamp":"2026-05-01T14:07:06Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call-1","output":"Output:\n/tmp/project\n"}}
+{"timestamp":"2026-05-01T14:07:07Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"查看 DMA 中断。"}]}}
+{"timestamp":"2026-05-01T14:07:08Z","type":"future_record","payload":{"complex":{"k":"😀"},"flag":false}}
