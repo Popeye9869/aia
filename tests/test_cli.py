@@ -127,3 +127,7 @@ class ArchiveTest(unittest.TestCase):
             db.execute("UPDATE snapshots SET hash='bad'")
         db.close()
         self.cli("verify", code=1)
+
+    def test_verify_rejects_empty_file(self):
+        (self.home / "archive.sqlite").write_bytes(b"")
+        self.cli("verify", code=1)

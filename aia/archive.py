@@ -16,9 +16,18 @@ def digest(body):
     return hashlib.sha256(body.encode()).hexdigest()
 
 
-def connect(path):
+def connect(path, initialize=False):
     db = sqlite3.connect(path, timeout=30)
     db.row_factory = sqlite3.Row
+    if not initialize:
+        tables = {
+            row[0]
+            for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if not {"sources", "snapshots"} <= tables:
+            db.close()
+            raise ValueError("invalid archive schema")
+        return db
     db.executescript("""
  CREATE TABLE IF NOT EXISTS sources(
  name TEXT PRIMARY KEY, plugin TEXT NOT NULL,path TEXT NOT NULL,

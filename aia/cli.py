@@ -115,7 +115,7 @@ def main():
         path = home / "archive.sqlite"
         if not path.exists() and a.action not in ("init", "add", "plugins"):
             raise ValueError("run aia init first")
-        with closing(archive.connect(path)) as db:
+        with closing(archive.connect(path, initialize=not path.exists())) as db:
             return execute(a, home, db)
     except (ValueError, OSError, sqlite3.Error) as exc:
         print("aia:", exc, file=sys.stderr)
