@@ -1,0 +1,8 @@
+.dsh-go/
+.venv/
+*.egg-info/
+build/
+dist/
+__pycache__/
+*.sqlite*
+.ruff_cache/
